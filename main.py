@@ -4,7 +4,7 @@ import socket
 import ctypes
 import logging
 import threading
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 from PyQt6.QtCore import QTimer
 
 from core.tray_manager import GlobalTrayManager
@@ -39,13 +39,19 @@ def main():
     if _notify_running_instance():
         sys.exit(0)
 
-    # 主线程预先绑定端口：绑定失败说明端口被占用（已有实例在运行但唤醒失败），
-    # 直接退出防止出现没有服务的"僵尸"第二实例
+    # 主线程预先绑定端口：绑定失败说明端口被占用（已有实例在运行但唤醒失败，
+    # 或端口被其他程序占用），弹窗告知后退出，防止出现没有服务的"僵尸"第二实例
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         server_socket.bind((SERVER_HOST, SERVER_PORT))
     except OSError as e:
-        logging.error(f"端口 {SERVER_PORT} 绑定失败（已有实例占用），退出: {e}")
+        logging.error(f"端口 {SERVER_PORT} 绑定失败，退出: {e}")
+        # 窗口程序没有控制台，日志不可见，必须弹窗提示
+        _app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(
+            None, "QuickMemo",
+            f"端口 {SERVER_PORT} 被其他程序占用，QuickMemo 无法启动。\n"
+            "请检查是否有残留的 QuickMemo 进程后重试。")
         sys.exit(1)
 
     is_silent_start = "--silent" in sys.argv

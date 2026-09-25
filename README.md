@@ -7,7 +7,7 @@
   <p align="center">
     <img src="https://img.shields.io/badge/Python-3.10+-blue.svg?style=flat-square" alt="Python">
     <img src="https://img.shields.io/badge/PyQt6-6.5+-green.svg?style=flat-square" alt="PyQt6">
-    <img src="https://img.shields.io/badge/Version-v1.2.0-orange.svg?style=flat-square" alt="Version">
+    <img src="https://img.shields.io/badge/Version-v1.2.1-orange.svg?style=flat-square" alt="Version">
     <img src="https://img.shields.io/badge/Platform-Windows%2010/11-blue.svg?style=flat-square" alt="Platform">
     <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="License">
   </p>
@@ -18,7 +18,8 @@
 ## ✨ 核心特性
 
 - **秒开秒记**：全局快捷键 `Alt + M`，随时随地唤出/隐藏便签，不打断当前工作流。
-- **边缘滑出**：屏幕右侧边缘感应条，鼠标轻触，所有便签依次丝滑滑出（带阶梯式错位动画），离开自动隐藏。
+- **边缘滑出**：屏幕边缘感应条，鼠标轻触，所有便签依次丝滑滑出（带阶梯式错位动画），离开自动隐藏。感应条可拖到屏幕任意一边（上/下/左/右）自动吸附；便签以"收纳盒"方式从感应条所在位置滑出，飞向各自上次停留的位置。
+- **感应条三态颜色**：灰色 = 便签全部可见；黄色 = 有便签收在盒中；橘色 = 部分可见、部分收起，状态一目了然。
 - **多便签并存**：可同时开多张便签，新建时自动级联错位排布，互不遮挡。
 - **用完即走**：主打"无负担"记录——启动时自动清除上次会话残留，退出程序或系统关机时即清空全部便签数据，本地不长期保存任何内容，极致保护隐私。
 - **自由置顶**：独立图钉按钮，重要事项永远置顶，不遮挡其他窗口。
@@ -61,7 +62,9 @@ pyinstaller --clean -y -D -w -n QuickMemo --icon=assets/icon.ico --add-data "ass
 
 | 操作 | 方式 |
 | --- | --- |
-| 唤出 / 隐藏所有便签 | 全局快捷键 `Alt + M`，或鼠标触碰屏幕右侧边缘感应条 |
+| 唤出 / 隐藏所有便签 | 全局快捷键 `Alt + M`，或鼠标触碰屏幕边缘感应条 |
+| 移动感应条 | 按住拖到屏幕任意一边松手，自动吸附该边缘（上/下/左/右） |
+| 调整便签大小 | 拖动右下角常显斜纹的缩放拉手 |
 | 新建便签 | 托盘右键菜单 →「新建便签」 |
 | 置顶 / 取消置顶 | 点击标题栏 ▲ 图钉按钮 |
 | 销毁便签 | 点击标题栏 ✕ 关闭按钮（即时销毁，不留痕迹） |
@@ -78,15 +81,17 @@ QuickMemo/
 ├── main.py               # 程序入口：单例检测、模块装配
 ├── core/
 │   ├── tray_manager.py   # 全局托盘与窗口管理器：生命周期、滑出动画、旧数据清理
+│   ├── screen.py         # 屏幕工作区计算（统一吸附/夹紧的几何基准）
 │   ├── hotkey.py         # 全局热键 (Alt + M) 注册与响应
 │   ├── server.py         # 本地 Socket 服务，用于单例唤醒
 │   ├── autostart.py      # 开机自启（注册表读写）
 │   └── ...
 ├── ui/
 │   ├── memo_window.py    # 便签窗口：新建、置顶、拖动、隐藏、销毁
-│   └── edge_sensor.py    # 屏幕右缘感应条
+│   └── edge_sensor.py    # 屏幕边缘感应条（四向吸附、三态颜色、收纳盒滑出）
 ├── assets/
 │   └── icon.ico          # 应用图标
+├── test_edge_snap.py     # 感应条四向吸附回归测试（开发用）
 └── QuickMemo.spec        # PyInstaller 打包配置
 ```
 

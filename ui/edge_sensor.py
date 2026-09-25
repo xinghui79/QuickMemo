@@ -1,6 +1,8 @@
-from PyQt6.QtWidgets import QWidget, QApplication
+from PyQt6.QtWidgets import QWidget
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter, QColor
+
+from core.screen import work_area
 
 
 class EdgeSensor(QWidget):
@@ -33,8 +35,8 @@ class EdgeSensor(QWidget):
 
     def _init_position(self):
         """初始化感应条位置（默认右侧偏上）"""
-        screen = QApplication.primaryScreen().availableGeometry()
-        x = screen.right() - self.THICKNESS
+        screen = work_area()
+        x = screen.right() + 1 - self.THICKNESS
         y = int(screen.height() * self.DEFAULT_Y_RATIO) - self.LENGTH // 2
         self.move(x, y)
 
@@ -54,9 +56,9 @@ class EdgeSensor(QWidget):
         visible_count = 0
         
         for win in self.tray_manager.windows:
-            # 排除正在播放滑入动画（尚未完全显示）的窗口
-            is_sliding_in = getattr(win, "_is_sliding_in", False)
-            if not win.isHidden() and not is_sliding_in:
+            # 滑入动画中的窗口已 show()，按可见算（hide_memo 会主动停动画，
+            # 因此 isHidden() 足以判定真实状态，不会再有滞后的动画标志）
+            if not win.isHidden():
                 visible_count += 1
 
         if visible_count == 0:
@@ -108,8 +110,6 @@ class EdgeSensor(QWidget):
         """点击切换显示/隐藏（严格基于三态逻辑）"""
         if not self.tray_manager:
             return
-
-        # 获取当前的三态状态
         state = self._get_sensor_state()
 
         # 根据状态执行对应的操作
@@ -128,14 +128,16 @@ class EdgeSensor(QWidget):
 
     def _snap_to_edge(self):
         """自动吸附到最近的边缘，并自动切换横/竖方向"""
-        screen = QApplication.primaryScreen().availableGeometry()
+        screen = work_area()
         geo = self.geometry()
         center = geo.center()
 
+        # right()/bottom() 返回的是含端点的最后一个像素，+1 才是排他边界，
+        # 否则贴右/下边缘时会在屏幕内留出 1px 缝隙
         dist_left = center.x() - screen.left()
-        dist_right = screen.right() - center.x()
+        dist_right = screen.right() + 1 - center.x()
         dist_top = center.y() - screen.top()
-        dist_bottom = screen.bottom() - center.y()
+        dist_bottom = screen.bottom() + 1 - center.y()
 
         min_dist = min(dist_left, dist_right, dist_top, dist_bottom)
         new_x, new_y = geo.x(), geo.y()
@@ -146,18 +148,18 @@ class EdgeSensor(QWidget):
             new_x = (
                 screen.left()
                 if min_dist == dist_left
-                else screen.right() - self.THICKNESS
+                else screen.right() + 1 - self.THICKNESS
             )
-            new_y = max(screen.top(), min(geo.y(), screen.bottom() - self.LENGTH))
+            new_y = max(screen.top(), min(geo.y(), screen.bottom() + 1 - self.LENGTH))
         else:
             self.is_horizontal = True
             self.resize(self.LENGTH, self.THICKNESS)
             new_y = (
                 screen.top()
                 if min_dist == dist_top
-                else screen.bottom() - self.THICKNESS
+                else screen.bottom() + 1 - self.THICKNESS
             )
-            new_x = max(screen.left(), min(geo.x(), screen.right() - self.LENGTH))
+            new_x = max(screen.left(), min(geo.x(), screen.right() + 1 - self.LENGTH))
 
         self.move(new_x, new_y)
 
@@ -186,7 +188,7 @@ class EdgeSensor(QWidget):
         painter.setBrush(color)
 
         # 平时贴外边缘只画 4px，悬停时向屏幕内侧扩展到全厚 6px，形成可见的"变粗"反馈
-        screen = QApplication.primaryScreen().availableGeometry()
+        screen = work_area()
         t = self.THICKNESS if self.is_hovered else self.THICKNESS - 2
 
         if self.is_horizontal:

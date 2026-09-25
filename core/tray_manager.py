@@ -10,16 +10,18 @@ from PyQt6.QtCore import (QObject, pyqtSignal, pyqtSlot, QTimer,
                           QPoint, QPropertyAnimation, QEasingCurve,
                           QStandardPaths)
 from PyQt6.QtGui import QAction, QIcon
+from PyQt6 import sip
 
 from core.autostart import AutoStartManager
 from core.hotkey import MOD_ALT, MOD_NOREPEAT, VK_M, HOTKEY_ID
+from core.screen import work_area
 from ui.edge_sensor import EdgeSensor
 from ui.memo_window import QuickMemo
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 # 项目版本号：与 git 发布标签、README 版本徽章保持一致
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 class GlobalTrayManager(QObject):
     """QuickMemo 全局托盘与窗口管理器 (单例模式)"""
@@ -27,7 +29,7 @@ class GlobalTrayManager(QObject):
     # ================= 常量配置 =================
     ANIMATION_BASE_DURATION = 300  # 基础动画时长(ms)
     ANIMATION_DURATION_STEP = 50   # 每个后续窗口增加的时长
-    SLIDE_OFFSET_STEP = 20         # 窗口滑出时的Y轴偏移
+    SLIDE_OFFSET_STEP = 20         # 滑出时沿感应条方向的错峰偏移
     NEW_WINDOW_OFFSET_STEP = 40    # 新建窗口时的XY轴偏移
     SCREEN_EDGE_MARGIN = 50        # 距离屏幕边缘的安全边距
     
@@ -113,12 +115,20 @@ class GlobalTrayManager(QObject):
         self.tray_icon.setContextMenu(self.menu)
 
     def _register_global_hotkey(self):
-        """注册全局热键"""
+        """注册全局热键；结果同步到托盘 tooltip，避免失败后静默无感知"""
         try:
             # 0 表示 None (NULL)
-            ctypes.windll.user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_M)
+            ok = bool(ctypes.windll.user32.RegisterHotKey(
+                None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_M))
         except Exception as e:
             logging.error(f"全局热键注册失败 (可能被其他程序占用): {e}")
+            ok = False
+        if not ok:
+            logging.error("全局热键注册失败 (可能被其他程序占用)")
+        tip = "QuickMemo\nAlt+M 显示/隐藏便签" if ok else \
+            "QuickMemo\n(Alt+M 热键注册失败，可能被其他程序占用)"
+        self.tray_icon.setToolTip(tip)
+        return ok
 
     # ================= 窗口管理核心逻辑 =================
     
@@ -156,8 +166,8 @@ class GlobalTrayManager(QObject):
             last_window = self.windows[-1]
             base_x, base_y = last_window.x() + offset_step, last_window.y() + offset_step
         else:
-            screen = QApplication.primaryScreen().availableGeometry()
-            base_x = screen.right() - QuickMemo.WINDOW_WIDTH - self.SCREEN_EDGE_MARGIN
+            screen = work_area()
+            base_x = screen.right() + 1 - QuickMemo.WINDOW_WIDTH - self.SCREEN_EDGE_MARGIN
             base_y = screen.top() + self.SCREEN_EDGE_MARGIN
 
         new_window = QuickMemo(tray_manager=self)
@@ -179,7 +189,7 @@ class GlobalTrayManager(QObject):
             self.create_new_window_slot()
             return
             
-        screen = QApplication.primaryScreen().availableGeometry()
+        screen = work_area()
         offset, duration = 0, self.ANIMATION_BASE_DURATION
 
         for win in self.windows:
@@ -190,10 +200,43 @@ class GlobalTrayManager(QObject):
                 
         self.update_sensor_visibility()
 
+    def _slide_start_pos(self, win, screen, offset):
+        """计算滑入起点：把感应条当作收纳盒，便签从感应条所在位置滑出——
+        起点在感应条所贴边缘的外侧、沿感应条居中（多窗错峰沿条偏移），
+        再飞向便签自身上次的位置"""
+        size = win.size()
+
+        sensor = self.edge_sensor
+        if sensor is None:
+            # 兜底：没有感应条时按原行为从右缘滑入
+            return QPoint(screen.right() + 50, win.pos().y() + offset)
+
+        sc = sensor.geometry().center()
+        # 感应条贴哪条边（拖动中未吸附时取最近边）
+        dists = {
+            'left': sc.x() - screen.left(),
+            'right': screen.right() + 1 - sc.x(),
+            'top': sc.y() - screen.top(),
+            'bottom': screen.bottom() + 1 - sc.y(),
+        }
+        edge = min(dists, key=dists.get)
+        if edge == 'right':
+            return QPoint(screen.right() + 50, sc.y() - size.height() // 2 + offset)
+        if edge == 'left':
+            return QPoint(screen.left() - size.width() - 50, sc.y() - size.height() // 2 + offset)
+        if edge == 'top':
+            return QPoint(sc.x() - size.width() // 2 + offset, screen.top() - size.height() - 50)
+        return QPoint(sc.x() - size.width() // 2 + offset, screen.bottom() + 50)
+
     def _animate_window_slide(self, win, screen, offset, duration):
         """执行单个窗口的滑入动画"""
-        target_pos = win.pos()
-        start_pos = QPoint(screen.right() + 50, target_pos.y() + offset)
+        # 目标位置优先用记录的"回家点"：动画被打断时窗口可能停在半途，
+        # win.pos() 已不可信
+        target_pos = getattr(win, "_slide_home", None)
+        if target_pos is None:
+            target_pos = win.pos()
+        win._slide_home = target_pos
+        start_pos = self._slide_start_pos(win, screen, offset)
         
         win.move(start_pos)
         win.show()
@@ -209,10 +252,13 @@ class GlobalTrayManager(QObject):
         
         # 动画结束后清理状态
         def on_slide_finished():
+            if sip.isdeleted(win):
+                return  # 动画期间便签被销毁：包装对象已失效，直接退出
             win._is_sliding_in = False
             self.update_sensor_visibility()
             # 延迟释放动画对象引用，避免每次召唤累积一个 QPropertyAnimation
-            QTimer.singleShot(0, lambda: setattr(win, "_slide_animation", None))
+            QTimer.singleShot(0, lambda: setattr(win, "_slide_animation", None)
+                              if not sip.isdeleted(win) else None)
         animation.finished.connect(on_slide_finished)
         animation.start()
         
@@ -233,9 +279,8 @@ class GlobalTrayManager(QObject):
         """唤醒便签（单例唤醒路径）：有隐藏的先召回，全部可见时才新建"""
         hidden_windows = [win for win in self.windows if win.isHidden()]
         if hidden_windows:
-            for win in hidden_windows:
-                if hasattr(win, 'bring_to_front'):
-                    win.bring_to_front()
+            # 与感应条点击一致的"收纳盒"滑出动画
+            self.slide_out_all_windows()
             return
 
         self._create_blank_window(show=True)

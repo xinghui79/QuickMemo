@@ -2,7 +2,42 @@ from PyQt6.QtWidgets import (QMainWindow, QVBoxLayout, QWidget, QTextEdit,
                              QPushButton, QLabel, QHBoxLayout, QMessageBox,
                              QSizeGrip, QApplication)
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QCursor
+from PyQt6.QtGui import QFont, QCursor, QPainter, QColor, QPen
+
+from core.screen import work_area
+
+
+class VisibleSizeGrip(QSizeGrip):
+    """右下角缩放拉手：平时就画出淡淡的斜纹提示可拖拽，悬停时加深变亮。
+    交互完全保留原生 QSizeGrip 的拖拽缩放行为。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._hovered = False
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._hovered:
+            color, width = QColor(255, 215, 0, 230), 2.0
+        else:
+            color, width = QColor(140, 130, 60, 200), 1.6
+        painter.setPen(QPen(color, width))
+        w, h = self.width(), self.height()
+        for i in range(3):
+            off = 5 + i * 5
+            painter.drawLine(w - off, h - 1, w - 1, h - off)
 
 class QuickMemo(QMainWindow):
     APP_NAME = "QuickMemo"
@@ -136,7 +171,7 @@ class QuickMemo(QMainWindow):
         container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setCentralWidget(container)
 
-        self.size_grip = QSizeGrip(self)
+        self.size_grip = VisibleSizeGrip(self)
         self.size_grip.setFixedSize(20, 20)
         self.size_grip.setStyleSheet("""
             QSizeGrip {
@@ -277,6 +312,18 @@ class QuickMemo(QMainWindow):
 
     def hide_memo(self):
         """隐藏便签"""
+        anim = getattr(self, '_slide_animation', None)
+        if anim is not None:
+            # 动画被中途打断：PyQt6 里 stop() 不发 finished（只有自然播完才发），
+            # 必须手动清理状态，否则 _is_sliding_in 卡住会让之后所有召唤跳过本窗口
+            anim.stop()
+            self._is_sliding_in = False
+            home = getattr(self, '_slide_home', None)
+            if home is not None:
+                self.move(home)  # 半途停下的位置不是家，放回去
+            self._slide_home = home
+        else:
+            self._slide_home = self.pos()  # 正常隐藏：当前停留处即回家点
         self.hide()
         if self.tray_manager:
             self.tray_manager._sensor_timer.start(100)
@@ -326,17 +373,18 @@ class QuickMemo(QMainWindow):
 
     def _keep_on_screen(self):
         """防止窗口飞出屏幕边缘，如果出界则自动换行或拉回"""
-        screen = QApplication.primaryScreen().availableGeometry()
+        screen = work_area()
         x, y = self.x(), self.y()
         w, h = self.width(), self.height()
 
+        # right()/bottom() 是含端点像素，排他边界为 +1；贴边不算出界
         # 如果超出右边界，回到左侧（换行）
-        if x + w > screen.right():
+        if x + w > screen.right() + 1:
             x = screen.left() + 20
             y += h + 20  # 换行后，Y轴向下一个窗口的高度
 
         # 如果超出下边界，回到顶部
-        if y + h > screen.bottom():
+        if y + h > screen.bottom() + 1:
             y = screen.top() + 40
 
         # 确保不会超出左/上边界
