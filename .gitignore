@@ -218,3 +218,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 release_pkg/
+
+# WorkBuddy 本地会话与记忆数据
+.workbuddy/

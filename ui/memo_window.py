@@ -1,7 +1,7 @@
 from PyQt6.QtWidgets import (QMainWindow, QVBoxLayout, QWidget, QTextEdit,
                              QPushButton, QLabel, QHBoxLayout, QMessageBox,
-                             QSizeGrip, QApplication)
-from PyQt6.QtCore import Qt
+                             QSizeGrip)
+from PyQt6.QtCore import Qt, QPoint
 from PyQt6.QtGui import QFont, QCursor, QPainter, QColor, QPen
 
 from core.screen import work_area
@@ -38,6 +38,75 @@ class VisibleSizeGrip(QSizeGrip):
         for i in range(3):
             off = 5 + i * 5
             painter.drawLine(w - off, h - 1, w - 1, h - off)
+
+class HoverTip(QLabel):
+    """自绘悬浮提示气泡。
+
+    不用系统 QToolTip 的原因：便签是 setWindowOpacity(0.8) 的半透明 layered
+    窗口，系统气泡叠在这种窗口上会被反复重绘而抖动（表现为闪几下）。
+    自绘气泡是独立的不透明顶层窗口，不参与父窗口的半透明合成，因此不抖。
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setStyleSheet(
+            "QLabel {"
+            " background-color: #2b2b2b;"
+            " color: #ffffff;"
+            " border: 1px solid #555555;"
+            " padding: 3px 6px;"
+            "}"
+        )
+        self.setFont(QFont("Microsoft YaHei", 9))
+        self.hide()
+
+    def show_for(self, widget, text):
+        self.setText(text)
+        self.adjustSize()
+        pos = widget.mapToGlobal(QPoint(0, widget.height() + 4))
+        scr = widget.screen()
+        if scr is not None:
+            geo = scr.availableGeometry()
+            x = min(pos.x(), geo.right() + 1 - self.width())
+            y = min(pos.y(), geo.bottom() + 1 - self.height())
+            pos = QPoint(max(x, geo.left()), max(y, geo.top()))
+        self.move(pos)
+        self.show()
+        self.raise_()
+
+
+class TipButton(QPushButton):
+    """带自绘悬浮提示的按钮"""
+
+    def __init__(self, text, tip, tip_widget):
+        super().__init__(text)
+        self._tip_text = tip
+        self._tip_widget = tip_widget
+
+    def set_tip_text(self, text):
+        self._tip_text = text
+
+    def enterEvent(self, event):
+        if self._tip_widget is not None and self._tip_text:
+            self._tip_widget.show_for(self, self._tip_text)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if self._tip_widget is not None:
+            self._tip_widget.hide()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self._tip_widget is not None:
+            self._tip_widget.hide()
+        super().mousePressEvent(event)
+
 
 class QuickMemo(QMainWindow):
     APP_NAME = "QuickMemo"
@@ -99,12 +168,6 @@ class QuickMemo(QMainWindow):
             border-radius: 0 0 8px 8px;
             border-top: none;
         }
-        QSizeGrip:hover {
-            background-color: rgba(0, 0, 0, 0.05);
-            border: 2px solid #BDB76B;
-            border-top: none;
-            border-left: none;
-        }
     """
     STYLE_TEXT_EDIT = """
         QTextEdit {
@@ -137,6 +200,7 @@ class QuickMemo(QMainWindow):
         self.window_id = self.tray_manager.get_next_window_id() if self.tray_manager else 1
         self.is_pinned = True
         self.pin_btn = None
+        self.hover_tip = HoverTip()  # 自绘悬浮提示，替代系统气泡
 
         self.setMinimumSize(180, 120)
         self._setup_ui()
@@ -196,7 +260,7 @@ class QuickMemo(QMainWindow):
     def _create_title_bar(self) -> QWidget:
         """创建自定义标题栏"""
         bar = QWidget()
-        bar.setFixedHeight(26)
+        bar.setFixedHeight(28)
         bar.setStyleSheet(self.STYLE_TITLE_BAR)
         bar.setObjectName("title_bar")
 
@@ -209,38 +273,36 @@ class QuickMemo(QMainWindow):
         title_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-        add_btn = QPushButton("+")
+        add_btn = TipButton("+", "新建便签", self.hover_tip)
         add_btn.setFixedSize(28, 28)
         add_btn.setFont(QFont("Arial", 14, QFont.Weight.Bold))
         add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         add_btn.setStyleSheet(self.STYLE_ADD_BTN)
-        add_btn.setToolTip("新建便签")
         add_btn.clicked.connect(self.create_memo)
 
-        self.pin_btn = QPushButton("▲")
+        self.pin_btn = TipButton(
+            "▲", "取消置顶" if self.is_pinned else "置顶便签", self.hover_tip
+        )
         self.pin_btn.setFixedSize(28, 28)
-        self.pin_btn.setFont(QFont("Segoe UI Emoji", 11))
+        self.pin_btn.setFont(QFont("Arial", 11, QFont.Weight.Bold))
         self.pin_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.pin_btn.setToolTip("取消置顶" if self.is_pinned else "置顶便签")
         self.pin_btn.clicked.connect(self.toggle_pin)
         # 默认置顶，初始颜色为白色
         initial_color = "#FFFFFF" if self.is_pinned else "#666666"
         self.pin_btn.setStyleSheet(self.STYLE_PIN_BTN.format(color=initial_color))
 
-        hide_btn = QPushButton("v")
+        hide_btn = TipButton("v", "隐藏便签", self.hover_tip)
         hide_btn.setFixedSize(28, 28)
         hide_btn.setFont(QFont("Arial", 12, QFont.Weight.Bold))
         hide_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         hide_btn.setStyleSheet(self.STYLE_HIDE_BTN)
-        hide_btn.setToolTip("隐藏便签")
         hide_btn.clicked.connect(self.hide_memo)
 
-        close_btn = QPushButton("×")
+        close_btn = TipButton("×", "销毁便签", self.hover_tip)
         close_btn.setFixedSize(28, 28)
         close_btn.setFont(QFont("Arial", 12, QFont.Weight.Bold))
         close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         close_btn.setStyleSheet(self.STYLE_CLOSE_BTN)
-        close_btn.setToolTip("销毁便签")
         close_btn.clicked.connect(self.delete_memo)
 
         layout.addWidget(title_label)
@@ -293,14 +355,14 @@ class QuickMemo(QMainWindow):
             self.pin_btn.setStyleSheet(
                 self.STYLE_PIN_BTN.format(color="#FFFFFF")
             )
-            self.pin_btn.setToolTip("取消置顶")
+            self.pin_btn.set_tip_text("取消置顶")
         else:
             # 移除置顶标志
             self.setWindowFlags(flags & ~Qt.WindowType.WindowStaysOnTopHint)
             self.pin_btn.setStyleSheet(
                 self.STYLE_PIN_BTN.format(color="#666666")
             )
-            self.pin_btn.setToolTip("置顶便签")
+            self.pin_btn.set_tip_text("置顶便签")
 
         # 在 PyQt 中动态修改 WindowFlags 后，必须重新 show() 才能生效
         self.show()
@@ -324,6 +386,7 @@ class QuickMemo(QMainWindow):
             self._slide_home = home
         else:
             self._slide_home = self.pos()  # 正常隐藏：当前停留处即回家点
+        self.hover_tip.hide()
         self.hide()
         if self.tray_manager:
             self.tray_manager._sensor_timer.start(100)
@@ -339,6 +402,8 @@ class QuickMemo(QMainWindow):
                 buttons=QMessageBox.StandardButton.Ok,
             )
             return
+        self.hover_tip.hide()
+        self.hover_tip.deleteLater()  # 无 parent，需随窗口一起释放
         if self.tray_manager:
             self.tray_manager.remove_window(self)
         self.deleteLater()

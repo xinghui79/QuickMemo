@@ -21,7 +21,7 @@ from ui.memo_window import QuickMemo
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 # 项目版本号：与 git 发布标签、README 版本徽章保持一致
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 class GlobalTrayManager(QObject):
     """QuickMemo 全局托盘与窗口管理器 (单例模式)"""

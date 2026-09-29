@@ -7,7 +7,7 @@
   <p align="center">
     <img src="https://img.shields.io/badge/Python-3.10+-blue.svg?style=flat-square" alt="Python">
     <img src="https://img.shields.io/badge/PyQt6-6.5+-green.svg?style=flat-square" alt="PyQt6">
-    <img src="https://img.shields.io/badge/Version-v1.2.1-orange.svg?style=flat-square" alt="Version">
+    <img src="https://img.shields.io/badge/Version-v1.2.2-orange.svg?style=flat-square" alt="Version">
     <img src="https://img.shields.io/badge/Platform-Windows%2010/11-blue.svg?style=flat-square" alt="Platform">
     <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="License">
   </p>
